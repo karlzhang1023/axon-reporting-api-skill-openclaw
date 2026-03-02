@@ -2,6 +2,15 @@
 """
 AppLovin Axon Reporting API Client
 提供完整的广告投放数据查询和分析功能
+
+ROAS Terminology:
+- D0/D1/D3/D7/D28 ROAS = Total ROAS (IAA + IAP) by default
+- IAP ROAS = IAP revenue only
+- IAA ROAS = Ad revenue only
+
+Data Source:
+- Default: Cohort data (grouped by user acquisition date)
+- Realtime: Use use_cohort=False for realtime estimates
 """
 
 import os
@@ -23,11 +32,26 @@ API_BASE_URL = "https://r.applovin.com/report"
 API_KEY = os.environ.get("AXON_API_KEY", "")
 
 # 常用指标列
+# ROAS columns: D0/D1/D3/D7/D28 formats
+# Default: roas_Xd = Total ROAS (IAA + IAP)
+# IAP only: iap_roas_Xd
 COMMON_METRICS = {
     "basic": ["day", "campaign", "impressions", "clicks", "conversions", "cost"],
-    "roas": ["roas_7d", "iap_roas_7d", "roas_28d"],
-    "revenue": ["iap_rev_7d", "total_rev_7d"],
+    # D0 metrics
+    "roas_d0": ["roas_0d", "iap_roas_0d", "iap_rev_0d", "total_rev_0d"],
+    # D1 metrics
+    "roas_d1": ["roas_1d", "iap_roas_1d", "iap_rev_1d", "total_rev_1d"],
+    # D3 metrics
+    "roas_d3": ["roas_3d", "iap_roas_3d", "iap_rev_3d", "total_rev_3d"],
+    # D7 metrics (common)
+    "roas_d7": ["roas_7d", "iap_roas_7d", "iap_rev_7d", "total_rev_7d"],
+    # D28 metrics
+    "roas_d28": ["roas_28d", "iap_roas_28d", "iap_rev_28d", "total_rev_28d"],
+    # Revenue
+    "revenue": ["iap_rev_0d", "iap_rev_7d", "total_rev_0d", "total_rev_7d"],
+    # Retention
     "retention": ["ret_7d", "ret_28d"],
+    # Advanced
     "advanced": ["installs", "spend", "cpi", "cpc", "ctr"]
 }
 
@@ -125,34 +149,36 @@ class AxonReportingClient:
             logger.error(f"JSON解析失败: {e}")
             raise AxonAPIError(f"JSON解析失败: {e}")
     
-    def query_campaign(self, 
+    def query_campaign(self,
                       campaign_name: str,
                       start_date: str,
                       end_date: str = "now",
                       metrics: List[str] = None,
                       report_type: str = "advertiser",
-                      format: str = "json") -> Dict:
+                      format: str = "json",
+                      use_cohort: bool = True) -> Dict:
         """
         查询单个Campaign数据
-        
+
         Args:
             campaign_name: Campaign名称
             start_date: 开始日期 (YYYY-MM-DD)
             end_date: 结束日期 (YYYY-MM-DD 或 "now")
-            metrics: 查询指标列表，None则使用基础指标
+            metrics: 查询指标列表，None则使用D0 Total ROAS指标
             report_type: 报告类型 (advertiser/publisher)
             format: 返回格式 (json/csv)
-            
+            use_cohort: 使用cohort数据 (默认True)。False为realtime。
+
         Returns:
             查询结果
         """
         if not self.api_key:
             raise AxonAPIError("API密钥未设置")
-        
-        # 设置默认指标
+
+        # 设置默认指标 - D0 Total ROAS
         if metrics is None:
-            metrics = COMMON_METRICS["basic"] + COMMON_METRICS["roas"]
-        
+            metrics = COMMON_METRICS["basic"] + ["roas_0d"]
+
         params = {
             "api_key": self.api_key,
             "start": start_date,
@@ -162,8 +188,13 @@ class AxonReportingClient:
             "report_type": report_type,
             "filter_campaign": campaign_name
         }
-        
-        logger.info(f"查询Campaign: {campaign_name}, 时间范围: {start_date} 到 {end_date}")
+
+        # Add day_column for cohort data (default behavior)
+        if use_cohort:
+            params["day_column"] = "day"
+
+        data_type = "cohort" if use_cohort else "realtime"
+        logger.info(f"查询Campaign: {campaign_name}, 时间范围: {start_date} 到 {end_date} ({data_type})")
         return self._make_request(params)
     
     def batch_query_campaigns(self,
@@ -209,16 +240,18 @@ class AxonReportingClient:
                     campaign_name: str,
                     time_window: str = "7d",
                     start_date: str = None,
-                    end_date: str = "now") -> Dict:
+                    end_date: str = "now",
+                    use_cohort: bool = True) -> Dict:
         """
         分析Campaign的ROAS表现
-        
+
         Args:
             campaign_name: Campaign名称
-            time_window: 时间窗口 (7d, 28d等)
+            time_window: 时间窗口 (0d, 1d, 3d, 7d, 28d等)
             start_date: 开始日期，None则自动计算
             end_date: 结束日期
-            
+            use_cohort: 使用cohort数据 (默认True)
+
         Returns:
             ROAS分析报告
         """
@@ -228,9 +261,15 @@ class AxonReportingClient:
                 end_date_obj = datetime.now()
             else:
                 end_date_obj = datetime.strptime(end_date, "%Y-%m-%d")
-            
+
             # 根据时间窗口计算开始日期
-            if time_window == "7d":
+            if time_window == "0d":
+                days = 0
+            elif time_window == "1d":
+                days = 1
+            elif time_window == "3d":
+                days = 3
+            elif time_window == "7d":
                 days = 7
             elif time_window == "28d":
                 days = 28
@@ -238,23 +277,27 @@ class AxonReportingClient:
                 days = 30
             elif time_window == "90d":
                 days = 90
+            elif time_window == "1y":
+                days = 365
             else:
                 days = 7  # 默认7天
-            
+
             start_date_obj = end_date_obj - timedelta(days=days)
             start_date = start_date_obj.strftime("%Y-%m-%d")
-        
-        # 查询数据
+
+        # 查询数据 - Total ROAS (IAA + IAP)
         metrics = [
             "day", "campaign", "impressions", "clicks", "conversions", "cost",
-            f"roas_{time_window}", f"iap_roas_{time_window}", f"iap_rev_{time_window}"
+            f"roas_{time_window}", f"iap_roas_{time_window}", f"iap_rev_{time_window}",
+            f"total_rev_{time_window}"
         ]
-        
+
         data = self.query_campaign(
             campaign_name=campaign_name,
             start_date=start_date,
             end_date=end_date,
-            metrics=metrics
+            metrics=metrics,
+            use_cohort=use_cohort
         )
         
         # 分析ROAS

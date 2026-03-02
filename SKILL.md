@@ -13,6 +13,30 @@
 1. AppLovin Axon Reporting API密钥
 2. Python requests库（已预装）
 
+## ROAS Terminology
+
+**Default Behavior:**
+- **D0/D1/D3/D7/D28 ROAS** = Total ROAS (IAA + IAP combined)
+- **D0/D1/D3/D7/D28 IAP ROAS** = IAP ROAS only
+- **D0/D1/D3/D7/D28 IAA ROAS** = IAA (Ad) ROAS only
+
+**Examples:**
+- "查询D7 ROAS" → 返回 Total ROAS (IAA + IAP)
+- "查询D7 IAP ROAS" → 返回 IAP ROAS only
+- "查询D7 IAA ROAS" → 返回 Ad ROAS only
+
+## Data Source
+
+**Default: Cohort Data**
+- 所有查询默认使用 **cohort data**（按用户获取日期分组）
+- Cohort 数据准确，会随时间更新
+- 使用 `day_column=day` 参数
+
+**Realtime Data (explicitly requested)**
+- 仅在明确要求时使用: "查询realtime数据"
+- Realtime 数据是估算值，可能与cohort不同
+- 查询时不添加 `day_column` 参数
+
 ## API Configuration
 
 ### Base Configuration
